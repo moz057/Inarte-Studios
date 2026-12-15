@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://inarte-studios.pages.dev/sitemap.xml
