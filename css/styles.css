@@ -1419,3 +1419,13 @@ body.soft .hearts-edge { -webkit-mask: linear-gradient(#000 calc(100% - 56px), t
 .dv::before, .dv::after { content: ""; flex: 1; height: 1px; background: #D99AAE; }
 .dv span { font: 400 2rem/1.1 "Pinyon Script", cursive; white-space: nowrap; padding: 0 2px; }
 @media (min-width: 768px) { .dv span { font-size: 2.6rem; } body.soft .hearts-edge { --edge: 26px; } body.soft .hearts-edge::before { background-size: 34px 26px, 100% 6px; } }
+
+/* ---------- Home: "Come say hi" (pop-ups + stockists from /admin) ---------- */
+.finds { background: var(--pink-50); }
+.finds__grid { display: grid; gap: var(--s6); grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+.finds__h { font-family: var(--serif); font-size: var(--fs-h3); margin: 0 0 var(--s3); }
+.finds__list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); }
+.finds__list li { background: var(--white); border: 1px solid var(--line); padding: var(--s4); display: grid; gap: 2px; }
+.finds__date { font-size: var(--fs-small); color: var(--rose); }
+.finds__name { font-family: var(--serif); font-weight: 600; }
+.finds__where { font-size: var(--fs-small); color: var(--muted); }

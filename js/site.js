@@ -10,6 +10,8 @@
   "use strict";
   var CONFIG = window.INARTE_CONFIG || { links: {} };
   var DATA = window.INARTE_DATA || { collections: [], products: [] };
+  // Products the owners hid in /admin stay in the file but never show on the site.
+  DATA.products = (DATA.products || []).filter(function (p) { return !p.hidden; });
 
   /* ---------- Text helpers ---------- */
   function esc(s) {
@@ -45,12 +47,14 @@
     opts = opts || {};
     // Product photos come from catalog screenshots, so only a 400px size exists for now
     var widths = opts.widths || (/^img\/products\//.test(base) ? [400] : [400, 800]);
+    // Photos added in /admin (img/uploads/) come as 400 and 800px JPG only: phones can't all make WebP.
+    var jpgOnly = /^img\/uploads\//.test(base);
     var ratio = opts.ratio || "square";
     var h = { square: 1, portrait: 1.25, wide: 0.5625 }[ratio];
     var set = function (ext) { return widths.map(function (w) { return esc(base) + "-" + w + "." + ext + " " + w + "w"; }).join(", "); };
     var w0 = widths[widths.length - 1];
     return '<div class="media media--' + ratio + '"><picture>' +
-      '<source type="image/webp" srcset="' + set("webp") + '" sizes="' + esc(opts.sizes || "100vw") + '">' +
+      (jpgOnly ? "" : '<source type="image/webp" srcset="' + set("webp") + '" sizes="' + esc(opts.sizes || "100vw") + '">') +
       '<img src="' + esc(base) + "-" + w0 + '.jpg" srcset="' + set("jpg") + '" sizes="' + esc(opts.sizes || "100vw") + '"' +
       ' width="' + w0 + '" height="' + Math.round(w0 * h) + '" alt="' + esc(opts.alt || "") + '"' +
       (opts.eager ? ' fetchpriority="high"' : ' loading="lazy"') + ' decoding="async">' +

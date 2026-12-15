@@ -144,7 +144,16 @@
     </div>
   </section>
 
-
+  <!-- Pop-ups and stockists: filled by js/home.js from data/products.js (edited in /admin). Stays hidden when there are none. -->
+  <section class="section section--tight finds" id="finds" aria-labelledby="h-finds" hidden>
+    <div class="wrap">
+      <div class="head"><h2 id="h-finds">Come say hi</h2></div>
+      <div class="finds__grid">
+        <div id="finds-events" hidden><h3 class="finds__h">Next pop-ups</h3><ul class="finds__list" id="finds-events-list"></ul></div>
+        <div id="finds-stockists" hidden><h3 class="finds__h">Find us in stores</h3><ul class="finds__list" id="finds-stockists-list"></ul></div>
+      </div>
+    </div>
+  </section>
 </main>
 <!-- @footer -->
 <footer class="ftr">
