@@ -22,6 +22,14 @@ function doPost(e) {
   if (p.action === "status") return setStatus_(p);       // from the shop admin
   if (p.website) return reply_();                       // spam bot filled the hidden field
   if (!p.name || !p.phone || !p.email || !p.items) return reply_();
+  // Basic shape checks: a real email, a phone number, sane lengths.
+  if (!/^[^\s@<>"]{1,64}@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(p.email) || p.email.length > 160) return reply_();
+  if (!/^[0-9+()\-\s]{7,20}$/.test(p.phone)) return reply_();
+  // Flood protection: at most 3 orders per email or phone per 10 minutes, 60 per hour in total.
+  if (!throttle_("o:" + p.email.toLowerCase(), 3, 600) || !throttle_("o:" + p.phone.replace(/\D/g, ""), 3, 600) || !throttle_("o:all", 60, 3600)) {
+    return reply_({ ok: false, error: "busy" });
+  }
+  const name = oneLine_(p.name, 120), ref = oneLine_(p.ref, 40);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -29,25 +37,37 @@ function doPost(e) {
     const ss = SpreadsheetApp.getActiveSpreadsheet();
     const sh = ss.getSheetByName(SHEET_NAME) || ss.insertSheet(SHEET_NAME);
     if (sh.getLastRow() === 0) { sh.appendRow(HEADERS); sh.setFrozenRows(1); sh.getRange(1, 1, 1, HEADERS.length).setFontWeight("bold"); }
-    sh.appendRow([new Date(), clean_(p.ref, 40), "New", clean_(p.name, 120), clean_(p.phone, 40), clean_(p.email, 160),
+    sh.appendRow([new Date(), clean_(ref, 40), "New", clean_(name, 120), clean_(p.phone, 40), clean_(p.email, 160),
       clean_(p.social, 120), clean_(p.address, 600), clean_(p.items, 3000), clean_(p.total, 40), clean_(p.notes, 1000)]);
   } finally { lock.releaseLock(); }
 
+  const items = String(p.items).slice(0, 3000), total = oneLine_(p.total, 40);
   const body =
-    "Order " + p.ref + "\n\n" + p.items + "\n\nTotal: " + p.total + " (before shipping)\n\n" +
-    "Name: " + p.name + "\nMobile: " + p.phone + "\nEmail: " + p.email + "\nIG / FB: " + (p.social || "-") +
-    "\nAddress: " + p.address + "\nNotes: " + (p.notes || "-");
-  MailApp.sendEmail({ to: NOTIFY_EMAIL, subject: "New order " + p.ref + " from " + p.name, body: body, replyTo: p.email });
-  if (SEND_CUSTOMER_COPY && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)) {
+    "Order " + ref + "\n\n" + items + "\n\nTotal: " + total + " (before shipping, as shown on the site: check prices before confirming)\n\n" +
+    "Name: " + name + "\nMobile: " + oneLine_(p.phone, 40) + "\nEmail: " + p.email + "\nIG / FB: " + (oneLine_(p.social, 120) || "-") +
+    "\nAddress: " + String(p.address || "").slice(0, 600) + "\nNotes: " + (String(p.notes || "").slice(0, 1000) || "-");
+  MailApp.sendEmail({ to: NOTIFY_EMAIL, subject: "New order " + ref + " from " + name, body: body, replyTo: p.email });
+  // Customer copy: only while there's email quota to spare, so the shop's own alerts never run out.
+  if (SEND_CUSTOMER_COPY && MailApp.getRemainingDailyQuota() > 20) {
     MailApp.sendEmail({
       to: p.email, name: SHOP_NAME, replyTo: NOTIFY_EMAIL,
-      subject: "We got your order " + p.ref,
-      body: "Hi " + p.name + "!\n\nThanks for ordering from " + SHOP_NAME + ". Here's what we received:\n\n" + p.items +
-        "\n\nTotal: " + p.total + " plus shipping.\n\nWe'll message you soon to confirm and send payment details.\n\n" + SHOP_NAME
+      subject: "We got your order " + ref,
+      body: "Hi " + name + "!\n\nThanks for ordering from " + SHOP_NAME + ". Here's what we received:\n\n" + items +
+        "\n\nTotal: " + total + " plus shipping.\n\nWe'll message you soon to confirm and send payment details.\n\n" + SHOP_NAME
     });
   }
   return reply_();
 }
+
+// True while `key` has been used fewer than `max` times in the last `seconds`.
+function throttle_(key, max, seconds) {
+  const cache = CacheService.getScriptCache();
+  const n = Number(cache.get(key) || 0);
+  if (n >= max) return false;
+  cache.put(key, String(n + 1), seconds);
+  return true;
+}
+function oneLine_(v, max) { return String(v || "").replace(/[\r\n]+/g, " ").slice(0, max); }
 
 // Shop admin: list the latest orders (newest first). Needs ?action=orders&key=ADMIN_KEY.
 function doGet(e) {

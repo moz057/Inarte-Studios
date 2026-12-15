@@ -231,3 +231,40 @@ Good to know:
   `.dev.vars` file containing `DEV_NO_AUTH=1`, `GITHUB_TOKEN`, `GITHUB_REPO`
   and `GITHUB_BRANCH` pointing at a test branch. `DEV_NO_AUTH` only works on
   localhost.
+
+### Security
+
+What the code does:
+
+- **Admin sign-in:** every `/admin/api/*` call checks the Cloudflare Access token
+  itself (signature against Cloudflare's keys, audience, issuer, expiry and the
+  `ALLOWED_EMAILS` list), so the API stays shut even if the Access rule is
+  removed by mistake. Writes must be JSON from the admin's own page (cross-site
+  form posts are refused) and at most 40 MB.
+- **What can be saved:** the API rebuilds `data/products.js` from known fields
+  only, with lengths, prices, dates, color dots (hex only), photo paths
+  (`img/products/` or `img/uploads/` only) and links (`https://` only) checked.
+  Unknown fields are dropped. Photos must be JPG, at most 1.5 MB each and 40 per
+  save, and can only be written into `img/uploads/`. The shop also escapes all
+  product text when it shows it.
+- **Headers (`_headers`):** a Content Security Policy that only allows the site's own
+  scripts (plus the one inline intro script by hash), no framing, HTTPS only,
+  no sniffing, and a stricter policy plus no caching and no indexing on `/admin`.
+  If you edit the inline `<script>` at the top of `index.html`, update its
+  `sha256-…` hash in `_headers` or the intro check stops running.
+- **Order form:** a hidden spam-trap field, email and phone checks, at most 3
+  orders per email or phone per 10 minutes and 60 per hour overall, and the
+  customer copy only goes out while the Google email quota has room. The order
+  total comes from the shopper's browser, so check prices when you confirm.
+- **Owner emails** are never written into commits.
+
+What depends on account setup:
+
+- Keep `GITHUB_TOKEN` a **fine-grained token limited to this one repo** with only
+  Contents read/write, saved as a **Secret** in Pages. Renew it before it expires.
+- Keep the Access policy to the owners' exact emails (not a whole email domain),
+  and turn on 2-step login for the Cloudflare and GitHub accounts.
+- Consider making this GitHub repo **private** (Cloudflare Pages works the same).
+  Hidden products and draft details are in `data/products.js`, which is visible
+  in a public repo and on the site itself.
+- The Apps Script `ADMIN_KEY` must be long and random and never committed.

@@ -624,6 +624,7 @@
     if (!el) return;
     var act = el.getAttribute("data-act"), p;
     if (act === "publish") return publish();
+    if (act === "retry") { location.reload(); return; }
     if (act === "reload") { try { localStorage.removeItem(DRAFT_KEY); } catch (x) {} location.reload(); return; }
     if (act === "discard") {
       if (S.confirm !== "discard") { S.confirm = "discard"; bar.querySelector("[data-act=discard]").textContent = "Tap again to undo all"; return; }
@@ -719,6 +720,6 @@
     render();
     if (S.me.orders) loadOrders();
   }).catch(function (e) {
-    app.innerHTML = '<div class="page"><h1>Can\'t open the admin</h1><p>' + esc(e.message) + '</p><button class="btn" onclick="location.reload()">Try again</button></div>';
+    app.innerHTML = '<div class="page"><h1>Can\'t open the admin</h1><p>' + esc(e.message) + '</p><button class="btn" data-act="retry">Try again</button></div>';
   });
 })();

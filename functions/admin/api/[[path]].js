@@ -28,12 +28,26 @@
 const DATA_PATH = "data/products.js";
 const MAX_PHOTO_BYTES = 1.5 * 1024 * 1024;
 const MAX_PHOTOS = 40;
+const MAX_BODY_BYTES = 40 * 1024 * 1024;
 const ORDER_STATUSES = ["New", "Confirmed", "Paid", "Shipped", "Cancelled"];
 
 export async function onRequest(ctx) {
   const { request, env, params } = ctx;
   const route = [].concat(params.path || []).join("/");
   const method = request.method;
+
+  // Writes must come from the admin page itself: JSON only, same origin, not too big.
+  if (method !== "GET" && method !== "HEAD") {
+    const origin = request.headers.get("Origin");
+    const site = request.headers.get("Sec-Fetch-Site");
+    const type = request.headers.get("Content-Type") || "";
+    const size = Number(request.headers.get("Content-Length") || 0);
+    if ((origin && origin !== new URL(request.url).origin) || (site && site !== "same-origin")) return json({ error: "Not allowed." }, 403);
+    if (!type.startsWith("application/json")) return json({ error: "Not allowed." }, 415);
+    if (size > MAX_BODY_BYTES) return json({ error: "Too much at once. Save a few photos at a time." }, 413);
+  } else if (method !== "GET") {
+    return json({ error: "Not allowed." }, 405);
+  }
 
   let user;
   try {
@@ -45,7 +59,7 @@ export async function onRequest(ctx) {
   try {
     if (method === "GET" && route === "me") return json(me(user, env));
     if (method === "GET" && route === "data") return json(await loadData(env));
-    if (method === "POST" && route === "save") return json(await save(await readJson(request), env, user));
+    if (method === "POST" && route === "save") return json(await save(await readJson(request), env));
     if (method === "GET" && route === "orders") return json(await listOrders(env));
     if (method === "POST" && route === "orders/status") return json(await setOrderStatus(await readJson(request), env));
     return json({ error: "Not found" }, 404);
@@ -110,7 +124,7 @@ async function loadData(env) {
   return { data: parseDataFile(text), sha: file.sha };
 }
 
-async function save(body, env, user) {
+async function save(body, env) {
   const data = validateData(body && body.data);
   const photos = validatePhotos((body && body.photos) || []);
   const note = String((body && body.message) || "Update the shop").replace(/[\r\n]+/g, " ").slice(0, 120);
@@ -136,39 +150,104 @@ async function save(body, env, user) {
   const tree = await gh(env, "git/trees", { method: "POST", body: { base_tree: parent.tree.sha, tree: entries } });
   const commit = await gh(env, "git/commits", {
     method: "POST",
-    body: { message: `Admin: ${note}\n\nSaved from /admin by ${user.email}`, tree: tree.sha, parents: [ref.object.sha] }
+    body: { message: `Admin: ${note}\n\nSaved from the shop admin (/admin).`, tree: tree.sha, parents: [ref.object.sha] }
   });
   await gh(env, `git/refs/heads/${encodeURIComponent(branch(env))}`, { method: "PATCH", body: { sha: commit.sha } });
   return { ok: true, sha: dataBlob.sha, updatedAt: data.updatedAt, commit: commit.sha };
 }
 
+/* Rebuild the data from known fields only, with types and lengths checked, so a
+   bad or tampered save can't put script, odd CSS or foreign links into the shop. */
+const CATEGORY = ["bag", "pouch", "card-holder", "home"];
+const STATUS = ["onhand", "preorder"];
+const IMAGE_RE = /^img\/(products|uploads)\/[a-z0-9-]{1,140}$/;
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
 function validateData(d) {
   if (!d || typeof d !== "object") throw fail("Nothing to save.", 400);
   if (!Array.isArray(d.collections) || !Array.isArray(d.products)) throw fail("The product list looks broken, so nothing was saved.", 400);
-  const keys = new Set();
+  if (d.collections.length > 100 || d.products.length > 1000) throw fail("That's more products than the admin can save at once.", 400);
+  const out = { collections: [], products: [], events: [], stockists: [] };
+
   for (const c of d.collections) {
-    if (!c || !/^[a-z0-9-]{1,60}$/.test(c.key || "") || keys.has(c.key)) throw fail(`A collection has a missing or repeated key (${c && c.key}).`, 400);
-    if (!String(c.name || "").trim()) throw fail("Every collection needs a name.", 400);
-    keys.add(c.key);
+    const key = str(c && c.key, 60);
+    if (!/^[a-z0-9-]{1,60}$/.test(key) || out.collections.some((x) => x.key === key)) throw fail(`A collection has a missing or repeated key (${key}).`, 400);
+    const name = str(c.name, 80, true);
+    if (!name) throw fail("Every collection needs a name.", 400);
+    out.collections.push(pick({ key, name, blurb: str(c.blurb, 200) }));
   }
-  const ids = new Set();
+  const keys = new Set(out.collections.map((c) => c.key));
+
   for (const p of d.products) {
-    if (!p || !/^[a-z0-9-]{1,80}$/.test(p.id || "") || ids.has(p.id)) throw fail(`A product has a missing or repeated id (${p && p.id}).`, 400);
-    if (!String(p.name || "").trim()) throw fail("Every product needs a name.", 400);
-    if (!keys.has(p.collection)) throw fail(`"${p.name}" is in a collection that doesn't exist.`, 400);
-    if (p.status !== "onhand" && p.status !== "preorder") throw fail(`"${p.name}" needs On hand or Pre-order.`, 400);
-    for (const cw of p.colorways || []) {
-      if (cw.image && !/^img\/[a-z0-9/_-]+$/i.test(cw.image)) throw fail(`A photo path on "${p.name}" looks wrong.`, 400);
-    }
-    ids.add(p.id);
+    const id = str(p && p.id, 80);
+    if (!/^[a-z0-9-]{1,80}$/.test(id) || out.products.some((x) => x.id === id)) throw fail(`A product has a missing or repeated id (${id}).`, 400);
+    const name = str(p.name, 100, true);
+    if (!name) throw fail("Every product needs a name.", 400);
+    if (!keys.has(p.collection)) throw fail(`"${name}" is in a collection that doesn't exist.`, 400);
+    if (!STATUS.includes(p.status)) throw fail(`"${name}" needs On hand or Pre-order.`, 400);
+    if (!CATEGORY.includes(p.category)) throw fail(`"${name}" has an unknown type.`, 400);
+    if (!Array.isArray(p.colorways) || !p.colorways.length || p.colorways.length > 40) throw fail(`"${name}" needs at least one color.`, 400);
+    const colorways = p.colorways.map((c) => {
+      const cname = str(c && c.name, 60, true);
+      if (!cname) throw fail(`A color on "${name}" has no name.`, 400);
+      if (c.swatch && !HEX_RE.test(c.swatch)) throw fail(`The color dot for "${cname}" isn't a color.`, 400);
+      if (c.image && !IMAGE_RE.test(c.image)) throw fail(`A photo path on "${name}" looks wrong.`, 400);
+      if (c.status != null && !STATUS.includes(c.status)) throw fail(`"${cname}" has an unknown status.`, 400);
+      return pick({ name: cname, swatch: c.swatch || undefined, image: c.image || undefined,
+        price: c.price === undefined ? undefined : price(c.price, name), sizes: sizes(c.sizes, name), status: c.status || undefined });
+    });
+    const images = Array.isArray(p.images) ? p.images.slice(0, 10).map((src) => {
+      if (!IMAGE_RE.test(src)) throw fail(`A photo path on "${name}" looks wrong.`, 400);
+      return src;
+    }) : undefined;
+    out.products.push(pick({
+      id, name, collection: p.collection, category: p.category,
+      price: p.sizes ? undefined : price(p.price, name), sizes: sizes(p.sizes, name),
+      status: p.status, colorways, images,
+      description: str(p.description, 1500), materials: str(p.materials, 300), dimensions: str(p.dimensions, 300),
+      strap: str(p.strap, 300), care: str(p.care, 500),
+      isBestSeller: Boolean(p.isBestSeller), hidden: p.hidden ? true : undefined
+    }));
   }
-  for (const list of ["events", "stockists"]) {
-    if (d[list] != null && !Array.isArray(d[list])) throw fail(`The ${list} list looks broken.`, 400);
+
+  for (const e of [].concat(d.events || []).slice(0, 300)) {
+    const name = str(e && e.name, 100, true);
+    if (!name || !DATE_RE.test(e.start || "") || (e.end && (!DATE_RE.test(e.end) || e.end < e.start))) throw fail(`The pop-up "${name}" needs a name and valid dates.`, 400);
+    out.events.push(pick({ name, start: e.start, end: e.end || undefined, venue: str(e.venue, 120), city: str(e.city, 80), hours: str(e.hours, 80), link: link(e.link, name) }));
   }
-  const size = JSON.stringify(d).length;
-  if (size > 2 * 1024 * 1024) throw fail("The product list is too big to save.", 400);
-  return d;
+  for (const st of [].concat(d.stockists || []).slice(0, 100)) {
+    const name = str(st && st.name, 100, true);
+    if (!name) throw fail("Every stockist needs a name.", 400);
+    out.stockists.push(pick({ name, address: str(st.address, 200), city: str(st.city, 80), link: link(st.link, name) }));
+  }
+  return out;
 }
+
+function str(v, max, required) {
+  if (v == null || v === "") return required ? "" : undefined;
+  if (typeof v !== "string") throw fail("Some text in the save isn't text.", 400);
+  // Drop control characters (keeps normal line breaks in descriptions).
+  const s = v.replace(/[\u0000-\u0009\u000B-\u001F\u007F\u2028\u2029]/g, "").trim();
+  if (s.length > max) throw fail(`"${s.slice(0, 30)}…" is too long (max ${max} characters).`, 400);
+  return s || (required ? "" : undefined);
+}
+function price(v, name) {
+  if (v == null || v === "") return null;
+  if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 1000000) throw fail(`A price on "${name}" isn't a number.`, 400);
+  return Math.round(v);
+}
+function sizes(list, name) {
+  if (list == null) return undefined;
+  if (!Array.isArray(list) || !list.length || list.length > 10) throw fail(`The sizes on "${name}" look wrong.`, 400);
+  return list.map((s) => ({ name: str(s && s.name, 40) || "", price: price(s && s.price, name) }));
+}
+function link(v, name) {
+  if (!v) return undefined;
+  if (typeof v !== "string" || v.length > 300 || !/^https:\/\/[^\s"'<>]+$/.test(v)) throw fail(`The link for "${name}" must start with https://`, 400);
+  return v;
+}
+function pick(o) { Object.keys(o).forEach((k) => o[k] === undefined && delete o[k]); return o; }
 
 function validatePhotos(list) {
   if (!Array.isArray(list) || list.length > MAX_PHOTOS) throw fail("Too many photos in one save. Save a few at a time.", 400);
