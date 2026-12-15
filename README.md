@@ -153,3 +153,81 @@ screen but sends nothing.
 
 If you edit the script later, use **Deploy → Manage deployments → Edit → New
 version** so the same URL keeps working.
+
+## Shop admin (/admin)
+
+A phone-first admin at **/admin** where the owners add and edit products,
+colorways, photos, prices, On hand / Pre-order, collections (new drops),
+pop-ups and stockists, and see orders from the Google Sheet. It costs ₱0 a month
+on Cloudflare's free plans.
+
+How it works:
+
+- **Sign-in:** Cloudflare Access protects `/admin/*`. The owner types their email
+  and gets a 6-digit code (no password). Only emails on the Access list get in.
+- **Saving:** `functions/admin/api/[[path]].js` checks the Access token again, then
+  commits `data/products.js` (and any new photos in `img/uploads/`) to this GitHub
+  repo. Cloudflare Pages rebuilds and the change is live in about a minute.
+- **Speed:** the shop pages never load anything from `/admin`. Photos are cropped
+  square and resized to 400 and 800 px JPG on the phone before upload.
+- **Undo:** every save is a commit, so any change can be reverted on GitHub.
+- **Orders:** the admin reads and updates the Status column of the orders sheet
+  through `tools/order-apps-script.gs` (optional).
+
+Files: `admin/` (the screens), `functions/admin/api/[[path]].js` (the API),
+`_headers` (no caching or indexing for /admin).
+
+### Set it up (about 45 minutes, once)
+
+1. **Connect Cloudflare Pages to GitHub.** A Pages project made by uploading a zip
+   can't be switched to GitHub, so make a new one. To keep the address
+   `inarte-studios.pages.dev`, delete the old project first (Workers & Pages →
+   inarte-studios → Settings → Delete). Then Workers & Pages → Create → Pages →
+   Connect to Git → `moz057/inarte-studios`, branch `main`, framework **None**,
+   build command **empty**, build output directory **/** (leave as is if it
+   offers that). Deploy.
+2. **Make a GitHub token** for the admin: GitHub → Settings → Developer settings →
+   Fine-grained tokens → Generate. Repository access: **Only** `inarte-studios`.
+   Permissions: **Contents: Read and write**. Pick the longest expiry and put a
+   reminder in your calendar to renew it.
+3. **Turn on Cloudflare Access** (Zero Trust, Free plan, up to 50 users):
+   Cloudflare dashboard → Zero Trust → pick a team name (for example `inarte`) and
+   the Free plan. One-time PIN login is on by default. Then Access → Applications →
+   Add an application → **Self-hosted**: name "inarte admin", domain
+   `inarte-studios.pages.dev`, path `admin`, session duration **1 month**.
+   Add a policy: Action **Allow**, Include **Emails**: the owners' emails. Save,
+   then copy the application's **Application Audience (AUD) Tag**.
+4. **Add the settings** in Pages → inarte-studios → Settings → Variables and secrets
+   (Production):
+
+   | Name | Value |
+   |---|---|
+   | `ACCESS_TEAM_DOMAIN` | `inarte.cloudflareaccess.com` (your team name) |
+   | `ACCESS_AUD` | the AUD tag from step 3 |
+   | `ALLOWED_EMAILS` | the same owner emails, comma separated |
+   | `GITHUB_TOKEN` | the token from step 2 (type **Secret**) |
+   | `GITHUB_REPO` | `moz057/inarte-studios` |
+
+   Then Deployments → the latest one → Retry deployment, so the settings apply.
+5. **Orders in the admin (optional).** In the Apps Script, set `ADMIN_KEY` to a long
+   random password (30+ characters), Save, then Deploy → Manage deployments →
+   Edit → New version. In Pages add `ORDERS_URL` (the `/exec` link),
+   `ORDERS_KEY` (the same password, type **Secret**) and `ORDERS_SHEET_URL`
+   (the sheet's link). Retry the deployment again.
+6. **Test on a phone:** open `https://inarte-studios.pages.dev/admin/`, enter an
+   owner email, type the code, switch one product to On hand, tap Publish, and
+   check the catalog a minute later.
+
+Good to know:
+
+- Each save is one Pages build. The free plan allows 500 builds a month, which
+  is far more than a shop needs. Status switches are batched: owners flip several,
+  then tap Publish once.
+- The admin commits to `main`. Before you change code yourself, `git pull` first so
+  you have the owners' latest edits.
+- Preview deployments (`*.inarte-studios.pages.dev`) also contain `/admin`, but
+  the API refuses any request without a valid Access sign-in, so they can't save.
+- To test the admin on your computer: `npx wrangler pages dev .` with a
+  `.dev.vars` file containing `DEV_NO_AUTH=1`, `GITHUB_TOKEN`, `GITHUB_REPO`
+  and `GITHUB_BRANCH` pointing at a test branch. `DEV_NO_AUTH` only works on
+  localhost.
